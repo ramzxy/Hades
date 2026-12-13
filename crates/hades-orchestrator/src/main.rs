@@ -1,16 +1,15 @@
 mod vm;
 
 use std::{
-    io::{BufRead, BufReader},
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
 };
 
-use hades_proto::Event;
+use hades_proto::{Frame, GuestMessage, ProtocolError};
 
 fn main() {
     let socket = Path::new("/tmp/hades.sock");
-
+    let _ = std::fs::remove_file(socket);
     let listener = UnixListener::bind(socket).unwrap();
 
     println!("Connected on socket: {:?}", socket);
@@ -19,7 +18,11 @@ fn main() {
         match stream {
             Ok(stream) => {
                 if let Err(err) = handle_client(stream) {
-                    eprintln!("client connection failed: {err}");
+                    if err.is_protocol_violation() {
+                        eprintln!("protocol violation (disconnecting hostile peer): {err}");
+                    } else {
+                        eprintln!("client connection failed: {err}");
+                    }
                 }
             }
             Err(err) => {
@@ -32,19 +35,12 @@ fn main() {
     let _ = std::fs::remove_file(socket);
 }
 
-fn handle_client(stream: UnixStream) -> std::io::Result<()> {
-    let mut stream = BufReader::new(stream);
-
-    let mut buf: Vec<u8> = Vec::new();
-    loop {
-        buf.clear();
-        let n = stream.read_until(b'\n', &mut buf)?;
-        if n == 0 {
-            break;
-        }
-        match serde_json::from_slice::<Event>(&buf) {
-            Ok(event) => println!("{event:#?}"),
-            Err(err) => eprintln!("malformed event dropped: {err}"),
+fn handle_client(mut stream: UnixStream) -> Result<(), ProtocolError> {
+    while let Some(frame) = Frame::read_from(&mut stream)? {
+        let msg: GuestMessage = frame.decode()?;
+        match msg {
+            GuestMessage::Ready => println!("guest agent ready"),
+            GuestMessage::Event(event) => println!("{event:#?}"),
         }
     }
     Ok(())

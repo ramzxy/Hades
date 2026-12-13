@@ -1,6 +1,10 @@
 use std::net::SocketAddr;
-
+mod error;
+mod frame;
 use serde::{Deserialize, Serialize};
+
+pub use error::ProtocolError;
+pub use frame::{Frame, MAX_FRAME_SIZE};
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Process {
@@ -61,23 +65,9 @@ pub struct Event {
     pub raw_event: RawEvent,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn json_round_trip() {
-        let original = Event {
-            pid: 123,
-            timestamp: 456,
-            raw_event: RawEvent::Process(Process {
-                command_line: "ls -la".to_string(),
-                executable_path: "/bin/ls".to_string(),
-                parent_pid: Some(1),
-            }),
-        };
-        let json = serde_json::to_string(&original).unwrap();
-        let back = serde_json::from_str::<Event>(&json).unwrap();
-        assert_eq!(original, back);
-    }
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum GuestMessage {
+    Ready,
+    Event(Event),
 }

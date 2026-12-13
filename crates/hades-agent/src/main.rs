@@ -1,8 +1,5 @@
-use std::{
-    io::{BufWriter, Write},
-    os::unix::net::UnixStream,
-};
 use hades_proto::*;
+use std::os::unix::net::UnixStream;
 fn main() {
     let events = vec![
         Event {
@@ -34,11 +31,17 @@ fn main() {
         },
     ];
 
-    let mut socket = BufWriter::new(UnixStream::connect("/tmp/hades.sock").unwrap());
+    let mut stream = UnixStream::connect("/tmp/hades.sock").unwrap();
 
-    for event in &events {
-        serde_json::to_writer(&mut socket, event).unwrap();
-        socket.write_all(b"\n").unwrap();
+    Frame::encode(&GuestMessage::Ready)
+        .unwrap()
+        .write_to(&mut stream)
+        .unwrap();
+
+    for event in events {
+        Frame::encode(&GuestMessage::Event(event))
+            .unwrap()
+            .write_to(&mut stream)
+            .unwrap();
     }
-    socket.flush().unwrap();
 }
