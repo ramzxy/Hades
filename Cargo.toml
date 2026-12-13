@@ -1,16 +1,16 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/tartarus-proto",
-    "crates/tartarus-orchestrator",
-    "crates/tartarus-agent",
+    "crates/hades-proto",
+    "crates/hades-orchestrator",
+    "crates/hades-agent",
 ]
 
 [workspace.dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 
-tartarus-proto = { path = "crates/tartarus-proto" }
+hades-proto = { path = "crates/hades-proto" }
 
 [workspace.package]
 edition = "2024"

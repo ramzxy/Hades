@@ -1,6 +1,6 @@
-# Tartarus Architecture
+# Hades Architecture
 
-This document describes the system design, kernel boundaries, and open tradeoffs for Tartarus. The goal is a fast, inspectable microVM runtime where a host controller (a CLI, web UI, or AI agent) can observe kernel activity live and change tracing or blocking rules mid-run.
+This document describes the system design, kernel boundaries, and open tradeoffs for Hades. The goal is a fast, inspectable microVM runtime where a host controller (a CLI, web UI, or AI agent) can observe kernel activity live and change tracing or blocking rules mid-run.
 
 ## System overview
 
@@ -11,7 +11,7 @@ flowchart LR
     end
 
     subgraph Host["Host OS (Trusted)"]
-        ORCH["tartarus-orchestrator"]
+        ORCH["hades-orchestrator"]
         VMM["VMM Backend (Firecracker / QEMU)"]
         TAP["Host TAP + nftables / tc-bpf"]
         ORCH -->|boot / snapshot / destroy| VMM
@@ -19,7 +19,7 @@ flowchart LR
     end
 
     subgraph Guest["MicroVM (Untrusted Workload)"]
-        AGENT["tartarus-agent (privileged, LSM-protected)"]
+        AGENT["hades-agent (privileged, LSM-protected)"]
         WORK["Workload (unprivileged UID, cgroup v2)"]
 
         subgraph Kernel["Guest Linux Kernel"]
@@ -58,7 +58,7 @@ Cold-booting a VM with `cloud-init`, mounting filesystems, and verifying eBPF pr
 sequenceDiagram
     participant O as Orchestrator
     participant V as Firecracker
-    participant A as tartarus-agent (Guest)
+    participant A as hades-agent (Guest)
 
     Note over O,A: Phase 1 - Build golden snapshot (run once per image)
     O->>V: Cold boot kernel + clean rootfs
@@ -88,14 +88,14 @@ Restoring memory snapshots directly introduces a few failure modes that cold boo
 
 - **Duplicated kernel RNG state.** Two VMs restored from the same memory file start with the exact same CSPRNG state and will generate identical random bytes until reseeded. On wakeup, the orchestrator sends fresh host entropy over `vsock` (or exposes `virtio-rng`) before spawning the workload.
 - **Root disk corruption.** Memory snapshots restore guest RAM, not disk blocks. Every restored VM gets its own copy-on-write root disk (XFS/Btrfs reflink, `dm-thin`, or `qcow2` overlay) so concurrent runs never write to the backing image.
-- **No stale sockets across snapshots.** The golden snapshot is taken while `tartarus-agent` is idle and blocked in `accept()`, before any workload starts or any external TCP sockets exist. Each restored VM receives a fresh host connection.
+- **No stale sockets across snapshots.** The golden snapshot is taken while `hades-agent` is idle and blocked in `accept()`, before any workload starts or any external TCP sockets exist. Each restored VM receives a fresh host connection.
 - **Monotonic timestamps.** Guest monotonic clocks resume from the snapshot timestamp. Event timestamps are treated as per-session ordering values, not wall-clock dates.
 
 ## Transport and wire protocol
 
 ### Why `vsock` instead of Unix sockets or TCP
 
-A Unix domain socket (`AF_UNIX`) is an inode inside one kernel's VFS. Once `tartarus-agent` moves inside a VM, it runs on a separate kernel and cannot open `/tmp/tartarus.sock` on the host.
+A Unix domain socket (`AF_UNIX`) is an inode inside one kernel's VFS. Once `hades-agent` moves inside a VM, it runs on a separate kernel and cannot open `/tmp/hades.sock` on the host.
 
 `AF_VSOCK` runs over virtio shared-memory rings between guest and host, addressed by `(CID, port)` with no IP stack involved:
 
@@ -105,7 +105,7 @@ A Unix domain socket (`AF_UNIX`) is an inode inside one kernel's VFS. Once `tart
 
 Under Firecracker, the guest opens a normal `AF_VSOCK` socket and Firecracker bridges it to a host-side Unix socket with a short `CONNECT <port>\n` handshake. Under QEMU (`vhost-vsock-pci`), both sides use `AF_VSOCK`.
 
-Both `tartarus-agent` and `tartarus-orchestrator` talk over an abstract stream trait (`Read + Write` / `AsyncRead + AsyncWrite`) so local development and unit tests can still run against a plain Unix socket on the host without booting a VM.
+Both `hades-agent` and `hades-orchestrator` talk over an abstract stream trait (`Read + Write` / `AsyncRead + AsyncWrite`) so local development and unit tests can still run against a plain Unix socket on the host without booting a VM.
 
 ### Framing and host safety
 
@@ -122,7 +122,7 @@ The wire format switches to length-prefixed frames:
 
 The host rejects any frame header above the cap before allocating, enforces a per-VM rate limit, and routes events through bounded channels so a noisy guest cannot stall the orchestrator.
 
-### Protocol shape (`tartarus-proto`)
+### Protocol shape (`hades-proto`)
 
 Commands are OS-agnostic intent rather than raw BPF map operations. That keeps the external API clean and leaves room for a non-Linux guest agent later.
 
@@ -146,15 +146,15 @@ Guest -> Host (`GuestMessage`):
 
 ### PID 1 vs. systemd
 
-Linux does not require `systemd`. Passing `init=/usr/bin/tartarus-agent` on the kernel command line makes the kernel launch the agent directly as PID 1.
+Linux does not require `systemd`. Passing `init=/usr/bin/hades-agent` on the kernel command line makes the kernel launch the agent directly as PID 1.
 
-When running as PID 1, `tartarus-agent` mounts `/proc`, `/sys`, `/dev`, `/sys/fs/bpf`, and `/sys/fs/cgroup`, reaps orphaned children on `SIGCHLD`, and never exits. Because no background daemons (`cron`, `journald`, `snapd`) exist in this image, nearly every kernel event comes directly from the workload.
+When running as PID 1, `hades-agent` mounts `/proc`, `/sys`, `/dev`, `/sys/fs/bpf`, and `/sys/fs/cgroup`, reaps orphaned children on `SIGCHLD`, and never exits. Because no background daemons (`cron`, `journald`, `snapd`) exist in this image, nearly every kernel event comes directly from the workload.
 
 For workloads that expect a normal service manager (multi-service CVE labs or malware that checks for `systemd`), the same binary can run as a regular early-boot service under `systemd`. The agent checks `std::process::id() == 1` at startup to decide whether to run minimal init setup.
 
 ### Observing vs. blocking
 
-Killing a process from a `kprobe` or `tracepoint` with `bpf_send_signal(SIGKILL)` has a TOCTOU race: the syscall often finishes before userspace handles the signal. Tartarus separates observation from enforcement by hook type:
+Killing a process from a `kprobe` or `tracepoint` with `bpf_send_signal(SIGKILL)` has a TOCTOU race: the syscall often finishes before userspace handles the signal. Hades separates observation from enforcement by hook type:
 
 | Mechanism | Purpose | Why |
 | --- | --- | --- |
@@ -164,7 +164,7 @@ Killing a process from a `kprobe` or `tracepoint` with `bpf_send_signal(SIGKILL)
 
 ### Map-driven live steering
 
-Compiling and verifying new eBPF C/Rust programs on every agent decision is slow and fragile. Instead, `tartarus-agent` loads a fixed set of `aya` eBPF programs once before the snapshot is taken, and live steering works by updating their BPF maps:
+Compiling and verifying new eBPF C/Rust programs on every agent decision is slow and fragile. Instead, `hades-agent` loads a fixed set of `aya` eBPF programs once before the snapshot is taken, and live steering works by updating their BPF maps:
 
 - `CONFIG_MAP` (`Array`): Global probe bitmask and audit-vs-enforce mode.
 - `WATCHED_PIDS` (`HashMap<u32, WatchPolicy>`): Tracks zoomed-in process trees. Inside `sched_process_fork`, the eBPF program checks if the parent PID is watched and inserts the child PID directly in kernel space. Doing inheritance in-kernel prevents short-lived child processes from exiting before userspace learns about them.
@@ -187,11 +187,11 @@ The design uses two separate boundaries and treats them differently.
 
 ### Boundary 1: Inside the guest (agent vs. workload)
 
-`tartarus-agent` starts as `root` with `CAP_BPF` and `CAP_SYS_ADMIN`, loads its probes, and spawns the workload inside a dedicated cgroup v2 under an unprivileged UID with dropped capabilities and `PR_SET_NO_NEW_PRIVS`.
+`hades-agent` starts as `root` with `CAP_BPF` and `CAP_SYS_ADMIN`, loads its probes, and spawns the workload inside a dedicated cgroup v2 under an unprivileged UID with dropped capabilities and `PR_SET_NO_NEW_PRIVS`.
 
 Before any workload runs, the agent attaches three small BPF LSM self-protection hooks:
-- `bpf`: deny (`-EPERM`) unless caller is `tartarus-agent` (blocks unloading hooks or reading/writing BPF maps).
-- `task_kill` and `ptrace_access_check`: deny if target is `tartarus-agent`.
+- `bpf`: deny (`-EPERM`) unless caller is `hades-agent` (blocks unloading hooks or reading/writing BPF maps).
+- `task_kill` and `ptrace_access_check`: deny if target is `hades-agent`.
 
 This prevents unprivileged workloads and normal userspace escalations from blinding the agent. It does *not* defend against a guest kernel 0-day.
 
@@ -200,22 +200,22 @@ This prevents unprivileged workloads and normal userspace escalations from blind
 Assume a hostile workload achieves ring-0 inside the guest kernel. The host remains isolated:
 
 1. **Host-side network enforcement.** Each VM gets a host `tap` interface behind `nftables` or host `tc`/XDP eBPF rules (default-deny egress, RFC1918 and host loopback blocked, explicit allowlist when internet access is enabled). A guest kernel rootkit cannot bypass host packet filters.
-2. **Untrusted `vsock` parsing.** Strict frame size limits, bounded queues, and per-VM rate limits in `tartarus-orchestrator`.
+2. **Untrusted `vsock` parsing.** Strict frame size limits, bounded queues, and per-VM rate limits in `hades-orchestrator`.
 3. **VMM containment.** Run Firecracker inside its `jailer` (`chroot`, `seccomp`, dropped privileges) with cgroup limits on CPU, RAM, and disk IOPS.
 4. **No shared host state.** CoW disks are unlinked on teardown; no host directories are bind-mounted into the guest by default.
 
 ## Hypervisor backends and future Windows guests
 
-`tartarus-orchestrator` hides the hypervisor behind a `VmBackend` trait (`crates/tartarus-orchestrator/src/vm.rs`):
+`hades-orchestrator` hides the hypervisor behind a `VmBackend` trait (`crates/hades-orchestrator/src/vm.rs`):
 
 - **Firecracker (primary Linux backend).** Minimal attack surface, ~5 MB overhead per VM, native userspace `vsock` bridged to a host Unix socket (which also makes it work cleanly on WSL2 with `/dev/kvm`), and ~10-30 ms memory snapshot restores. Linux guests only.
 - **QEMU + KVM (secondary / future Windows backend).** Slower cold boot and larger emulated surface, needed when debugging with full hardware or running Windows guests.
 
 Windows does not have general-purpose Linux eBPF (Microsoft's `ebpf-for-windows` mainly covers networking). Adding Windows guests later requires:
 - Running the guest on the `QemuBackend` with `virtio-win` drivers.
-- Writing a `tartarus-agent-win` binary that speaks the same `tartarus-proto` wire format, backed by ETW (telemetry), WFP (network blocking), and optionally a filesystem minifilter driver (file blocking) in test-signing mode.
+- Writing a `hades-agent-win` binary that speaks the same `hades-proto` wire format, backed by ETW (telemetry), WFP (network blocking), and optionally a filesystem minifilter driver (file blocking) in test-signing mode.
 
-Keeping `tartarus-proto` intent-based and `VmBackend` trait-based avoids paying any of that Windows complexity in v1 while keeping the path open.
+Keeping `hades-proto` intent-based and `VmBackend` trait-based avoids paying any of that Windows complexity in v1 while keeping the path open.
 
 ## Open questions
 

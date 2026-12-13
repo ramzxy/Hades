@@ -2,7 +2,7 @@ use std::{
     io::{BufWriter, Write},
     os::unix::net::UnixStream,
 };
-use tartarus_proto::*;
+use hades_proto::*;
 fn main() {
     let events = vec![
         Event {
@@ -34,7 +34,7 @@ fn main() {
         },
     ];
 
-    let mut socket = BufWriter::new(UnixStream::connect("/tmp/tartarus.sock").unwrap());
+    let mut socket = BufWriter::new(UnixStream::connect("/tmp/hades.sock").unwrap());
 
     for event in &events {
         serde_json::to_writer(&mut socket, event).unwrap();

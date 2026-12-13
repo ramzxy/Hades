@@ -6,10 +6,10 @@ use std::{
     path::Path,
 };
 
-use tartarus_proto::Event;
+use hades_proto::Event;
 
 fn main() {
-    let socket = Path::new("/tmp/tartarus.sock");
+    let socket = Path::new("/tmp/hades.sock");
 
     let listener = UnixListener::bind(socket).unwrap();
 

@@ -1,5 +1,5 @@
 #cloud-config
-hostname: tartarus-guest
+hostname: hades-guest
 
 users:
   - name: ilia
@@ -7,11 +7,11 @@ users:
     shell: /bin/bash
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     lock_passwd: false
-    plain_text_passwd: "tartarus"
+    plain_text_passwd: "hades"
 
 ssh_pwauth: true
 
 runcmd:
   - systemctl enable --now serial-getty@ttyS0.service
 
-final_message: "tartarus has been sealed. $UPTIME seconds"
+final_message: "hades has been sealed. $UPTIME seconds"

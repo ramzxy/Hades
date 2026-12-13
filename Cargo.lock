@@ -87,23 +87,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "tartarus-agent"
+name = "hades-agent"
 version = "0.1.0"
 dependencies = [
  "serde_json",
- "tartarus-proto",
+ "hades-proto",
 ]
 
 [[package]]
-name = "tartarus-orchestrator"
+name = "hades-orchestrator"
 version = "0.1.0"
 dependencies = [
  "serde_json",
- "tartarus-proto",
+ "hades-proto",
 ]
 
 [[package]]
-name = "tartarus-proto"
+name = "hades-proto"
 version = "0.1.0"
 dependencies = [
  "serde",
